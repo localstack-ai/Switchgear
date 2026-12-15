@@ -1,0 +1,33 @@
+{
+  "bind_host": "127.0.0.1",
+  "port": 8899,
+  "listen": [
+    "127.0.0.1:8899"
+  ],
+  "default_hold_seconds": 900,
+  "tier_hold_seconds": {
+    "interactive": 900,
+    "batch": 300,
+    "image": 300,
+    "embedding": 600
+  },
+  "sync_wait_timeout_s": 900,
+  "sse_keepalive_s": 10,
+  "idle_fallback_model": null,
+  "stepdown_fallback_model": null,
+  "allow_colocation_default": false,
+  "max_queue": 1000,
+  "log_ring": 2000,
+  "trash_dir": "_trash",
+  "telemetry_interval_s": 2.0,
+  "app_name": "Switchgear",
+  "ignore_gpus": [],
+  "min_vram_gb": 4.0,
+  "custom_gpus": [],
+  "custom_device_env_var": null,
+  "replica_port_step": 1,
+  "api_only_ports": [],
+  "request_log_path": null,
+  "enable_active_alias": true,
+  "strip_history_images_for_text_models": true
+}

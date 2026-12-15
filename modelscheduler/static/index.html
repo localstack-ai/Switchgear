@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Switchgear — GPU Model Scheduler</title>
+<link rel="icon" type="image/png" href="/static/switchgear-logo.png">
+<link rel="preload" href="/static/fonts/IBMPlexSans-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/static/fonts/IBMPlexMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="/static/hud.css?v=8">
+</head>
+<body>
+<header class="hud-top">
+  <div class="header-main">
+    <div class="brand-lockup">
+      <img class="brand-logo" src="/static/switchgear-logo.png" alt="Switchgear logo" width="30" height="30">
+      <div class="brand-titles">
+        <div class="wordmark" id="app-wordmark">SWITCHGEAR</div>
+        <div class="wordmark-sub">GPU TELEMETRY &amp; MODEL SCHEDULER</div>
+      </div>
+    </div>
+
+    <nav class="view-tabs" id="view-tabs" aria-label="Primary Views">
+      <button class="view-tab active" data-view="switchgear" id="tab-switchgear">OVERVIEW</button>
+      <button class="view-tab" data-view="models" id="tab-models">MODELS</button>
+      <button class="view-tab" data-view="settings" id="tab-settings">SETTINGS</button>
+    </nav>
+
+    <div class="header-actions">
+      <span class="conn-pill"><span class="conn-bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="conn-dot" id="conn-dot"></span> <b id="conn-label">connecting</b></span>
+      <button id="btn-add-model" class="primary">+ Add Model</button>
+    </div>
+  </div>
+
+  <div class="telemetry" id="telemetry">
+    <span class="t-item"><span class="badge red" id="mode-badge">LIVE</span></span>
+    <span class="t-item">QUEUE <b id="t-queue">0</b></span>
+    <span class="t-item">ACTIVE <b id="t-active">0</b></span>
+    <span class="t-item">LOADED <b id="t-engaged">0</b></span>
+    <span class="t-item">SYS RAM <b id="t-ram">—</b> <span class="ram-mini-bar" aria-hidden="true"><span class="ram-mini-fill" id="t-ram-fill" style="width:0%"></span></span></span>
+    <span class="t-item">UPTIME <b id="t-uptime">0s</b></span>
+    <span class="t-item">HOLD <b id="t-hold">—</b></span>
+  </div>
+</header>
+
+<!-- ==================== VIEW 1: OVERVIEW ==================== -->
+<div id="view-switchgear" class="view-pane">
+  <div class="stepdown-banner hidden" id="stepdown-banner">
+    <span class="stepdown-dot"></span>
+    <span class="stepdown-text" id="stepdown-text"></span>
+    <button id="btn-restore" class="small">Restore</button>
+  </div>
+
+  <main class="cockpit-main">
+    <div class="drivetrain-grid">
+      <!-- LEFT: SYSTEM CONTROL -->
+      <section class="panel transmission-panel" id="transmission-panel">
+        <div class="panel-head">
+          <span class="panel-title">SYSTEM CONTROL</span>
+          <span class="drivetrain-badge" id="tx-state-badge">STANDBY</span>
+          <span class="spacer"></span>
+          <label class="inline-select-label" for="target-motor-select">
+            <span>TARGET</span>
+            <select id="target-motor-select" aria-label="Target GPU device">
+              <option value="auto">Auto (best fit)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="gearbox-stage" id="gearbox-stage" data-tx-state="neutral">
+          <div class="gearbox-readout">
+            <div class="gb-label">SYSTEM STATUS</div>
+            <div class="gb-state" id="gb-state-text">STANDBY</div>
+            <div class="gb-sub" id="gb-state-sub">0 models loaded · idle</div>
+            <div class="gb-actions" id="gb-quick-actions"></div>
+          </div>
+        </div>
+
+        <div class="gate-section">
+          <div class="gate-head">
+            <span>QUICK DEPLOY</span>
+            <span class="gate-hint">Click to load · × to unload</span>
+          </div>
+          <div class="gear-gates" id="gear-gates"></div>
+        </div>
+      </section>
+
+      <!-- RIGHT: GPU HARDWARE -->
+      <section class="panel motors-panel" id="gpu-panel">
+        <div class="panel-head">
+          <span class="panel-title">GPU HARDWARE</span>
+          <span class="spacer"></span>
+          <span id="gpu-count" class="muted-meta"></span>
+        </div>
+        <div class="spans-strip" id="spans-strip"></div>
+        <div class="bay-grid" id="bay-grid"></div>
+      </section>
+    </div>
+
+    <div class="cockpit-lower">
+      <!-- REQUEST QUEUE -->
+      <section class="panel" id="queue-panel">
+        <div class="panel-head">
+          <span class="panel-title">REQUEST QUEUE</span>
+          <span class="spacer"></span>
+          <button class="small" id="btn-refresh-queue">Refresh</button>
+        </div>
+        <div class="tabs" id="queue-tabs">
+          <button class="tab active" data-tab="queued">Queued</button>
+          <button class="tab" data-tab="running">Running</button>
+          <button class="tab" data-tab="done">Completed</button>
+          <button class="tab" data-tab="failed">Failed</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data" id="queue-table">
+            <thead><tr><th>ID</th><th>Model</th><th>GPU</th><th>Prio</th><th>Wait</th><th>Duration</th><th>Status</th><th></th></tr></thead>
+            <tbody id="queue-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TELEMETRY LOG -->
+      <section class="panel" id="timeline-panel">
+        <div class="panel-head">
+          <span class="panel-title">TELEMETRY LOG</span>
+          <span class="spacer"></span>
+          <div class="mini-seg" id="log-mode-tabs">
+            <button class="mini-seg-btn active" data-log-tab="events">Events</button>
+            <button class="mini-seg-btn" data-log-tab="requests">Requests</button>
+          </div>
+          <button class="small" id="btn-clear-timeline">Clear</button>
+        </div>
+        <div class="timeline" id="timeline"></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- ==================== VIEW 2: MODELS ==================== -->
+<div id="view-models" class="view-pane hidden">
+  <main class="models-main">
+    <section class="panel presets-bar">
+      <div class="panel-head">
+        <span class="panel-title">ENGINE TEMPLATES</span>
+        <span class="spacer"></span>
+        <span class="muted-meta">One-click presets with multi-replica <code>${PORT}</code> wiring</span>
+      </div>
+      <div class="preset-buttons" id="preset-buttons">
+        <button class="preset-btn" data-preset="llama_cpp">+ llama.cpp</button>
+        <button class="preset-btn" data-preset="vllm">+ vLLM</button>
+        <button class="preset-btn" data-preset="radiance">+ Radiance</button>
+        <button class="preset-btn" data-preset="comfyui">+ ComfyUI</button>
+        <button class="preset-btn" data-preset="custom">+ Custom</button>
+      </div>
+    </section>
+
+    <section class="panel" id="roster-panel">
+      <div class="panel-head">
+        <span class="panel-title">MODEL FLEET</span>
+        <span class="spacer"></span>
+        <button class="small primary" id="btn-models-add">+ New Model</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data" id="roster-table">
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>State</th>
+              <th>GPUs</th>
+              <th>Replicas / Scale</th>
+              <th>VRAM / RAM</th>
+              <th>Hold</th>
+              <th>Tier</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="roster-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ==================== VIEW 3: SETTINGS ==================== -->
+<div id="view-settings" class="view-pane hidden">
+  <div class="settings-layout">
+    <aside class="settings-nav" aria-label="Settings sections">
+      <div class="settings-nav-title">SETUP &amp; CONFIG</div>
+      <a href="#sec-general" class="snav-link active" data-sec="sec-general">General &amp; Listeners</a>
+      <a href="#sec-motors" class="snav-link" data-sec="sec-motors">GPU Hardware &amp; Discovery</a>
+      <a href="#sec-scheduling" class="snav-link" data-sec="sec-scheduling">Scheduling &amp; Holds</a>
+      <a href="#sec-gateway" class="snav-link" data-sec="sec-gateway">Gateway &amp; Routing</a>
+      <a href="#sec-backup" class="snav-link" data-sec="sec-backup">Backup, Import &amp; Connect</a>
+    </aside>
+
+    <div class="settings-content">
+      <section class="panel settings-card" id="sec-general">
+        <div class="panel-head"><span class="panel-title">1 · GENERAL &amp; LISTENERS</span></div>
+        <div class="settings-body">
+          <div class="form-grid">
+            <label class="f">App name
+              <input type="text" id="s-app-name" placeholder="Switchgear">
+            </label>
+            <label class="f">API-only ports (comma separated)
+              <input type="text" id="s-api-only-ports" placeholder="e.g. 8000">
+              <span class="f-help">Blocks mutating admin endpoints (POST/PUT/DELETE models, settings, /unload) on these ports.</span>
+            </label>
+            <label class="f">Sync wait timeout (s)
+              <input type="number" id="s-sync-timeout" min="1">
+            </label>
+            <label class="f">SSE keepalive (s)
+              <input type="number" id="s-keepalive" min="1">
+            </label>
+            <label class="f">Max queued jobs
+              <input type="number" id="s-max-queue" min="1">
+            </label>
+            <label class="f">Event ring buffer size
+              <input type="number" id="s-log-ring" min="50">
+            </label>
+          </div>
+
+          <div class="sub-block">
+            <div class="sub-head">
+              <span>LISTEN INTERFACES (takes effect on daemon restart)</span>
+              <button type="button" class="small" id="btn-add-listen">+ Add Listener</button>
+            </div>
+            <div id="s-listen-rows" class="kv-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel settings-card" id="sec-motors">
+        <div class="panel-head"><span class="panel-title">2 · GPU HARDWARE &amp; DISCOVERY</span></div>
+        <div class="settings-body">
+          <div class="form-grid">
+            <label class="f">Min VRAM threshold (GB)
+              <input type="number" id="s-min-vram" min="0" step="0.5">
+              <span class="f-help">GPUs below this VRAM (such as integrated GPUs) are ignored automatically.</span>
+            </label>
+            <label class="f">Allow colocation default
+              <select id="s-colocate"><option value="false">No</option><option value="true">Yes</option></select>
+            </label>
+            <label class="f full">Custom device env var (for generic/custom vendor GPUs)
+              <input type="text" id="s-custom-dev-env" placeholder="e.g. MY_GPU_VISIBLE_DEVICES">
+            </label>
+          </div>
+
+          <div class="sub-block">
+            <div class="sub-head"><span>DISCOVERED HOST GPUS (check to ignore)</span></div>
+            <div id="s-ignore-gpus" class="gpu-check-grid"></div>
+          </div>
+
+          <div class="sub-block">
+            <div class="sub-head">
+              <span>CUSTOM / MANUAL GPUS</span>
+              <button type="button" class="small" id="btn-add-custom-gpu">+ Add Custom GPU</button>
+            </div>
+            <div id="s-gpu-rows" class="kv-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel settings-card" id="sec-scheduling">
+        <div class="panel-head"><span class="panel-title">3 · SCHEDULING, LOAD BALANCING &amp; HOLDS</span></div>
+        <div class="settings-body">
+          <div class="form-grid">
+            <label class="f">Default hold (s) <input type="number" id="s-default-hold" min="0"></label>
+            <label class="f">Replica port step <input type="number" id="s-replica-step" min="1"></label>
+            <label class="f">Interactive tier hold (s) <input type="number" id="s-hold-interactive" min="0"></label>
+            <label class="f">Batch tier hold (s) <input type="number" id="s-hold-batch" min="0"></label>
+            <label class="f">Image tier hold (s) <input type="number" id="s-hold-image" min="0"></label>
+            <label class="f">Embedding tier hold (s) <input type="number" id="s-hold-embedding" min="0"></label>
+            <label class="f">Idle fallback model
+              <select id="s-idle-fallback"><option value="">(none)</option></select>
+            </label>
+            <label class="f">Step-down fallback model
+              <select id="s-stepdown-fallback"><option value="">(none)</option></select>
+            </label>
+            <label class="f">Liveness check interval (s) <input type="number" id="s-liveness" min="5" step="1"></label>
+            <label class="f">Idle backend reset interval (s) <input type="number" id="s-idle-reset" min="0" step="10"></label>
+            <label class="f">Min free RAM headroom (GB)
+              <input type="number" id="s-min-free-ram" min="0" step="0.5">
+              <span class="f-help">Keep at least this much system RAM free before scaling out or loading replicas.</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel settings-card" id="sec-gateway">
+        <div class="panel-head"><span class="panel-title">4 · GATEWAY &amp; REQUEST ROUTING</span></div>
+        <div class="settings-body">
+          <div class="form-grid">
+            <div class="full check-row">
+              <input type="checkbox" id="s-active-alias">
+              <label for="s-active-alias">Enable virtual <code>active</code> / <code>active-chat</code> model alias (routes to the currently ready interactive model)</label>
+            </div>
+            <div class="full check-row">
+              <input type="checkbox" id="s-strip-images">
+              <label for="s-strip-images">Strip older history images when routing to a text-only model (reroutes latest-turn images to a ready vision model)</label>
+            </div>
+            <label class="f full">Request metrics JSONL log path (optional)
+              <input type="text" id="s-req-log-path" placeholder="e.g. logs/requests.jsonl (leave empty for memory-only)">
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel settings-card" id="sec-backup">
+        <div class="panel-head"><span class="panel-title">5 · BACKUP, EXPORT, IMPORT &amp; CONNECT</span></div>
+        <div class="settings-body">
+          <div class="backup-actions">
+            <button type="button" id="s-export">Export Config JSON</button>
+            <button type="button" id="s-import-btn">Import Config JSON</button>
+            <input type="file" id="s-import-file" accept=".json,application/json" class="hidden">
+            <button type="button" id="s-backup">Backup Now to _trash/</button>
+          </div>
+
+          <div class="sub-block">
+            <div class="sub-head">
+              <span>QUICK CONNECT (OPENAI-COMPATIBLE ENDPOINT)</span>
+              <button type="button" class="small" id="btn-copy-curl">Copy curl</button>
+            </div>
+            <pre class="connect-snippet" id="connect-snippet"></pre>
+          </div>
+        </div>
+      </section>
+
+      <div class="settings-footer">
+        <div class="form-error" id="settings-error"></div>
+        <div class="settings-footer-actions">
+          <button type="button" id="s-reload">Reload</button>
+          <button type="button" id="s-save" class="primary">Save All Settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODEL EDITOR DRAWER ==================== -->
+<div class="drawer-overlay hidden" id="drawer-overlay"></div>
+<aside class="drawer hidden" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+  <div class="drawer-head">
+    <h2 id="drawer-title">EDIT MODEL</h2>
+    <button id="drawer-close" class="small" aria-label="Close editor">✕</button>
+  </div>
+  <form id="model-form" autocomplete="off">
+    <fieldset class="drawer-group">
+      <legend>Identity &amp; Capabilities</legend>
+      <div class="form-grid">
+        <label class="f">ID <input type="text" id="f-id" required placeholder="e.g. llama-3-8b"></label>
+        <label class="f">Display name <input type="text" id="f-display"></label>
+        <label class="f full">Aliases (press Enter to add) <input type="text" id="f-aliases"></label>
+        <label class="f">Max context length <input type="number" id="f-maxlen" min="1" step="1" placeholder="e.g. 131072"></label>
+        <label class="f">Swap / Public name <input type="text" id="f-swap-name" placeholder="optional"></label>
+        <div class="full check-row-group">
+          <label class="check-row"><input type="checkbox" id="f-enabled"><span>Enabled</span></label>
+          <label class="check-row"><input type="checkbox" id="f-cap-vision"><span>Vision capable</span></label>
+          <label class="check-row"><input type="checkbox" id="f-autoload"><span>Autoload at startup</span></label>
+        </div>
+        <label class="f full">Notes <textarea id="f-notes" rows="2"></textarea></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="drawer-group">
+      <legend>Engine &amp; Ports (supports <code>${PORT}</code> &amp; <code>${REPLICA}</code>)</legend>
+      <div class="form-grid">
+        <label class="f">Backend type
+          <select id="f-backend">
+            <option>radiance</option><option>llama_cpp</option><option>comfyui</option>
+            <option>vllm</option><option>custom</option>
+          </select>
+        </label>
+        <label class="f">Base Port <input type="number" id="f-port" min="0" max="65535" step="1" placeholder="8080"></label>
+        <label class="f full">Health URL <input type="text" id="f-health" placeholder="http://127.0.0.1:${PORT}/health"></label>
+        <label class="f full">Upstream model name <input type="text" id="f-upstream" placeholder="optional model rewrite"></label>
+        <label class="f full">Launch command <input type="text" id="f-command" placeholder="llama-server -m model.gguf --port ${PORT}"></label>
+        <label class="f full">Stop command <input type="text" id="f-stop" placeholder="optional (default: SIGTERM process group)"></label>
+        <label class="f full">Working dir <input type="text" id="f-workdir"></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="drawer-group">
+      <legend>GPU Placement &amp; Load Balancing</legend>
+      <div class="form-grid">
+        <label class="f">GPU count
+          <select id="f-gpu-count">
+            <option value="auto">auto</option>
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+            <option value="4">4</option><option value="5">5</option><option value="6">6</option>
+            <option value="7">7</option><option value="8">8</option>
+          </select>
+        </label>
+        <label class="f">VRAM GB (per GPU) <input type="number" id="f-vram" step="0.5" min="0"></label>
+        <label class="f">System RAM GB (per replica) <input type="number" id="f-ram" step="0.5" min="0" placeholder="auto on 1st load"></label>
+        <label class="f">Max replicas <input type="text" id="f-replicas" placeholder="1 or auto"></label>
+        <label class="f">Scale-out threshold <input type="number" id="f-scale-thresh" min="1" step="1" placeholder="e.g. 2 active reqs"></label>
+        <label class="f">Autoload replicas <input type="number" id="f-autoload-rep" min="1" step="1" value="1"></label>
+        <label class="f">Replica port step <input type="number" id="f-rep-step" min="1" step="1" value="1"></label>
+        <label class="f">Max concurrency <input type="number" id="f-maxconc" min="1" step="1"></label>
+        <label class="f">Allow colocation
+          <select id="f-colocate"><option value="false">No</option><option value="true">Yes</option></select>
+        </label>
+        <label class="f">Required vendor
+          <select id="f-vendor">
+            <option value="any">any</option><option value="amd">amd</option><option value="nvidia">nvidia</option>
+            <option value="intel">intel</option><option value="vulkan">vulkan</option><option value="apple">apple</option>
+            <option value="custom">custom</option>
+          </select>
+        </label>
+        <label class="f">Allow mixed vendor
+          <select id="f-mixed"><option value="false">No</option><option value="true">Yes</option></select>
+        </label>
+        <label class="f">Device env mode
+          <select id="f-dev-mode"><option value="env">env</option><option value="launcher">launcher</option></select>
+        </label>
+        <label class="f">Device env vars override <input type="text" id="f-dev-env" placeholder="CUDA_VISIBLE_DEVICES"></label>
+        <label class="f full">Allowed GPUs <div class="gpu-check-grid" id="f-allowed"></div></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="drawer-group">
+      <legend>Holds, Request Defaults &amp; Environment</legend>
+      <div class="form-grid">
+        <label class="f">Priority tier
+          <select id="f-tier">
+            <option>interactive</option><option>batch</option><option>image</option><option>embedding</option>
+          </select>
+        </label>
+        <label class="f">Startup timeout (s) <input type="number" id="f-timeout" min="1" step="1"></label>
+        <label class="f">Hold (minutes) <input type="number" id="f-hold-min" min="0" step="1" placeholder="tier"></label>
+        <label class="f">Hold (seconds) <input type="number" id="f-hold-sec" min="0" max="59" step="1" placeholder="tier"></label>
+        <div class="full">
+          <div class="sub-head"><span>Default Request Params (e.g. temperature: 0.7)</span><button type="button" class="small" id="btn-add-param">+ param</button></div>
+          <div id="param-rows"></div>
+        </div>
+        <div class="full">
+          <div class="sub-head"><span>Reasoning Effort Map (e.g. max → high)</span><button type="button" class="small" id="btn-add-effort">+ map</button></div>
+          <div id="effort-rows"></div>
+        </div>
+        <div class="full">
+          <div class="sub-head"><span>Process Environment</span><button type="button" class="small" id="btn-add-env">+ env</button></div>
+          <div id="env-rows"></div>
+        </div>
+      </div>
+    </fieldset>
+
+    <div class="form-error" id="form-error"></div>
+    <div class="form-actions">
+      <button type="submit" id="btn-save-model" class="primary">Save Model</button>
+      <button type="button" id="btn-cancel-model">Cancel</button>
+    </div>
+  </form>
+</aside>
+
+<!-- Confirm modal -->
+<div class="modal-overlay hidden" id="confirm-modal">
+  <div class="modal" style="width:min(440px,100%)" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Confirm</h2>
+    <p id="confirm-msg" style="font-size:.82rem;color:var(--text)"></p>
+    <div class="modal-actions">
+      <button id="confirm-no">Cancel</button>
+      <button id="confirm-yes" class="danger">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts" role="status" aria-live="polite" aria-atomic="true"></div>
+<script src="/static/hud.js?v=8"></script>
+</body>
+</html>

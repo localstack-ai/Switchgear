@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+state/
+_trash/
+config-live/
+.env
+*.key
+*.pem
+*.gguf
+*.rad
+*.safetensors
+node_modules/

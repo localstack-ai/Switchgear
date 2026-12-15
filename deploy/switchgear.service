@@ -1,0 +1,18 @@
+# Switchgear — systemd --user unit template.
+# Install: cp deploy/switchgear.service ~/.config/systemd/user/switchgear.service
+#          systemctl --user daemon-reload && systemctl --user enable --now switchgear
+[Unit]
+Description=Switchgear — GPU model scheduler
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Switchgear
+ExecStart=%h/Switchgear/.venv/bin/python -m modelscheduler --config-dir %h/Switchgear/config --listen 127.0.0.1:8899
+KillMode=mixed
+TimeoutStopSec=90
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
